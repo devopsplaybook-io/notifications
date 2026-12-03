@@ -1,6 +1,6 @@
 {
   "name": "notifications-server",
-  "version": "0.32.1",
+  "version": "0.33.0",
   "author": "",
   "license": "MIT",
   "scripts": {
@@ -12,7 +12,7 @@
     "dev": "tsx watch ./src/App.ts"
   },
   "dependencies": {
-    "@devopsplaybook.io/common-utils": "^2.13.1",
+    "@devopsplaybook.io/common-utils": "^2.13.2",
     "@devopsplaybook.io/otel-utils": "^1.14.5",
     "@devopsplaybook.io/otel-utils-fastify": "^1.11.4",
     "@fastify/cors": "^11.4.3",
