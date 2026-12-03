@@ -154,6 +154,21 @@ describe("push queue", () => {
     expect(mockPushCounterAdd).not.toHaveBeenCalled();
   });
 
+  test("fetches the subscription set once per drain and again after idle", async () => {
+    PushQueueEnqueue(notification({ id: "one" }));
+    PushQueueEnqueue(notification({ id: "two" }));
+    await PushQueueWaitForIdle();
+
+    expect(DbUtilsQuerySQL).toHaveBeenCalledTimes(1);
+    expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+
+    PushQueueEnqueue(notification({ id: "three" }));
+    await PushQueueWaitForIdle();
+
+    expect(DbUtilsQuerySQL).toHaveBeenCalledTimes(2);
+    expect(webpush.sendNotification).toHaveBeenCalledTimes(3);
+  });
+
   test("drops notifications once the queue is full", async () => {
     PushQueueSettings.maxQueueSize = 2;
     PushQueueSettings.retryBaseDelayMs = 1;

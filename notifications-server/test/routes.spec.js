@@ -273,6 +273,26 @@ describe("notification routes", () => {
     });
   });
 
+  test("serves an unread count from a count-only endpoint, not the /:id handler", async () => {
+    AuthGetUserSession.mockResolvedValueOnce({
+      isAuthenticated: true,
+      userId: "session-user",
+    });
+    const response = await app.inject({
+      method: "GET",
+      url: "/notifications/unread-count",
+      headers: { authorization: "Bearer session" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({ total: 12 });
+    expect(notificationsData.NotificationsDataCount).toHaveBeenCalledWith(
+      undefined,
+      "",
+      "unread",
+    );
+    expect(notificationsData.NotificationsDataGet).not.toHaveBeenCalled();
+  });
+
   test("rejects invalid notification data and reports missing deletes", async () => {
     const invalidData = await app.inject({
       method: "POST",
@@ -355,6 +375,7 @@ describe("notification routes", () => {
     const unauthorizedRequests = [
       ["GET", "/notifications"],
       ["GET", "/notifications/sources"],
+      ["GET", "/notifications/unread-count"],
       ["GET", "/notifications/notification-id"],
       ["DELETE", "/notifications/notification-id"],
       ["DELETE", "/notifications"],

@@ -13,6 +13,25 @@ const logger = OTelLogger().createModuleLogger(path.basename(__filename));
 /** Read-state filter: "all" (default), "unread" or "read". */
 export type NotificationReadFilter = "all" | "unread" | "read";
 
+/** Duration shown in the list preview before the full body is fetched. */
+export const NOTIFICATION_LIST_EXCERPT_LENGTH = 280;
+
+/**
+ * List representation of a notification. The potentially large `body`/`data`
+ * columns are omitted and replaced by a short excerpt plus a `hasDetail` flag
+ * so the web client can fetch the full record only when a card is expanded.
+ */
+export interface NotificationListItem {
+  id: string;
+  title: string;
+  source: string;
+  severity: string;
+  createdAt: string;
+  read: boolean;
+  excerpt: string;
+  hasDetail: boolean;
+}
+
 /** WHERE conditions and parameters shared by the list/count/bulk queries. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 interface NotificationFilters {
@@ -59,6 +78,21 @@ function normalizeRead(row: any): Notification {
   return { ...row, read: !!row.read };
 }
 
+/** Map a projected list row to a NotificationListItem. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeListItem(row: any): NotificationListItem {
+  return {
+    id: row.id,
+    title: row.title,
+    source: row.source,
+    severity: row.severity,
+    createdAt: row.createdAt,
+    read: !!row.read,
+    excerpt: row.excerpt ?? "",
+    hasDetail: !!row.hasDetail,
+  };
+}
+
 export async function NotificationsDataList(
   context: Span,
   limit = 50,
@@ -67,7 +101,7 @@ export async function NotificationsDataList(
   read: NotificationReadFilter = "all",
   severity = "",
   q = "",
-): Promise<Notification[]> {
+): Promise<NotificationListItem[]> {
   const span = OTelTracer().startSpan("NotificationsDataList", context);
   try {
     const { conditions, params } = buildNotificationFilters(
@@ -78,12 +112,19 @@ export async function NotificationsDataList(
     );
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     params.push(limit, offset);
+    // The list never needs the full body/data: return a bounded excerpt and a
+    // flag telling the client whether the detail endpoint has more to show.
     const result = await DbUtilsQuerySQL(
       span,
-      `SELECT * FROM notifications ${where} ORDER BY "createdAt" DESC LIMIT ? OFFSET ?`,
+      `SELECT id, title, source, severity, "createdAt", "read",
+              SUBSTR(body, 1, ${NOTIFICATION_LIST_EXCERPT_LENGTH}) AS excerpt,
+              CASE WHEN LENGTH(body) > ${NOTIFICATION_LIST_EXCERPT_LENGTH}
+                        OR (data IS NOT NULL AND data <> '' AND data <> '{}')
+                   THEN 1 ELSE 0 END AS hasDetail
+       FROM notifications ${where} ORDER BY "createdAt" DESC LIMIT ? OFFSET ?`,
       params,
     );
-    return result.map(normalizeRead);
+    return result.map(normalizeListItem);
   } finally {
     span.end();
   }

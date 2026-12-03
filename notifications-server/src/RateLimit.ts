@@ -35,6 +35,10 @@ export class BoundedRateLimiter {
         (timestamp) => now - timestamp < this.windowMs,
       );
       bucket.lastSeen = now;
+      // Keep the Map in least-recently-seen order (move-to-end on touch) so
+      // eviction below is O(1).
+      this.buckets.delete(key);
+      this.buckets.set(key, bucket);
       if (bucket.attempts.length >= limit) {
         return false;
       }
@@ -62,16 +66,11 @@ export class BoundedRateLimiter {
   }
 
   private evictOldest(): void {
-    let oldestKey: string | undefined;
-    let oldestSeen = Infinity;
-    for (const [key, bucket] of this.buckets) {
-      if (bucket.lastSeen < oldestSeen) {
-        oldestSeen = bucket.lastSeen;
-        oldestKey = key;
-      }
-    }
-    if (oldestKey !== undefined) {
-      this.buckets.delete(oldestKey);
+    // The Map is kept in least-recently-seen order, so the first key is the
+    // oldest and eviction does not need to scan every bucket.
+    const oldest = this.buckets.keys().next();
+    if (!oldest.done) {
+      this.buckets.delete(oldest.value);
     }
   }
 }

@@ -150,7 +150,7 @@ describe("notification store", () => {
     );
     expect(mockedAxios.get).toHaveBeenCalledTimes(1);
     expect(mockedAxios.get.mock.calls[0]![0]).toBe(
-      "/api/notifications?limit=1&read=unread",
+      "/api/notifications/unread-count",
     );
   });
 
@@ -345,5 +345,117 @@ describe("notification store", () => {
       "/api/notifications?read=all&severity=warning",
       expect.anything(),
     );
+  });
+
+  it("loads full detail on demand and merges it into the list item", async () => {
+    mockedAxios.get.mockResolvedValueOnce({
+      data: { id: "1", body: "full body", data: '{"a":"b"}' },
+    } as any);
+    const store = NotificationsStore();
+    store.notifications = [{ id: "1", excerpt: "full…", hasDetail: true }];
+
+    const loaded = await store.loadNotificationDetail("1");
+
+    expect(mockedAxios.get).toHaveBeenCalledWith(
+      "/api/notifications/1",
+      expect.anything(),
+    );
+    expect(loaded.body).toBe("full body");
+    expect(loaded.data).toBe('{"a":"b"}');
+    expect(store.notifications[0]!.body).toBe("full body");
+  });
+
+  it("does not refetch a detail that is already loaded", async () => {
+    const store = NotificationsStore();
+    store.notifications = [{ id: "1", body: "already" }];
+
+    const loaded = await store.loadNotificationDetail("1");
+
+    expect(loaded).toEqual({ id: "1", body: "already" });
+    expect(mockedAxios.get).not.toHaveBeenCalled();
+  });
+
+  it("returns the fetched record when the item is not in the list", async () => {
+    mockedAxios.get.mockResolvedValueOnce({
+      data: { id: "x", body: "body" },
+    } as any);
+    const store = NotificationsStore();
+
+    expect(await store.loadNotificationDetail("x")).toEqual({
+      id: "x",
+      body: "body",
+    });
+  });
+
+  it("does not poll the count while the document is hidden", async () => {
+    (globalThis as any).document = { visibilityState: "hidden" };
+    try {
+      const store = NotificationsStore();
+      await store.pollUnread();
+      expect(mockedAxios.get).not.toHaveBeenCalled();
+    } finally {
+      delete (globalThis as any).document;
+    }
+  });
+
+  it("polls only the count when the list is not active", async () => {
+    mockedAxios.get.mockResolvedValueOnce({ data: { total: 4 } } as any);
+    const store = NotificationsStore();
+    store.unreadCount = 4;
+
+    await store.pollUnread();
+
+    expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+    expect(mockedAxios.get.mock.calls[0]![0]).toBe(
+      "/api/notifications/unread-count",
+    );
+  });
+
+  it("refreshes sources and list when the badge changes on an active list", async () => {
+    mockedAxios.get
+      .mockResolvedValueOnce({ data: { total: 5 } } as any) // unread-count
+      .mockResolvedValueOnce({
+        data: { sources: ["a"], unreadCounts: { a: 5 } },
+      } as any) // sources
+      .mockResolvedValueOnce({
+        data: { notifications: [{ id: "1" }], total: 1 },
+      } as any) // list
+      .mockResolvedValueOnce({ data: { total: 5 } } as any); // list reload unread count
+    const store = NotificationsStore();
+    store.listActive = true;
+    store.unreadCount = 4;
+
+    await store.pollUnread();
+
+    const urls = mockedAxios.get.mock.calls.map((call) => call[0]);
+    expect(urls[0]).toBe("/api/notifications/unread-count");
+    expect(urls[1]).toBe("/api/notifications/sources");
+    expect(urls[2]).toContain("/api/notifications?limit=50");
+  });
+
+  it("starts at most one polling interval however many times it is started", async () => {
+    vi.useFakeTimers();
+    (globalThis as any).window = globalThis;
+    const store = NotificationsStore();
+    try {
+      mockedAxios.get.mockResolvedValue({ data: { total: 0 } } as any);
+
+      store.startUnreadPolling(60000);
+      store.startUnreadPolling(60000); // ignored: one shared poller
+      await vi.advanceTimersByTimeAsync(60000);
+
+      expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+      expect(mockedAxios.get.mock.calls[0]![0]).toBe(
+        "/api/notifications/unread-count",
+      );
+
+      store.stopUnreadPolling();
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+    } finally {
+      store.stopUnreadPolling();
+      delete (globalThis as any).window;
+      vi.useRealTimers();
+    }
   });
 });

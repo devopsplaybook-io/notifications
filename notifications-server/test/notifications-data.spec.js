@@ -74,6 +74,31 @@ describe("notification data operations", () => {
     expect(await NotificationsDataCount(undefined, "service", "unread")).toBe(1);
   });
 
+  test("projects list rows without body/data and flags whether detail exists", async () => {
+    const insert = mockDatabase.prepare(
+      'INSERT INTO notifications (id, title, body, source, severity, data, createdAt, "read") VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    insert.run("short", "Short", "short body", "service", "info", "{}", "2026-01-01T00:00:00.000Z", 0);
+    insert.run("long", "Long", "x".repeat(400), "service", "info", "{}", "2026-01-02T00:00:00.000Z", 0);
+    insert.run("with-data", "Data", "short", "service", "info", '{"k":"v"}', "2026-01-03T00:00:00.000Z", 0);
+
+    const rows = await NotificationsDataList(undefined, 50, 0);
+    const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+
+    expect(rows.map((row) => row.id)).toEqual(["with-data", "long", "short"]);
+    for (const row of rows) {
+      expect(row).not.toHaveProperty("body");
+      expect(row).not.toHaveProperty("data");
+      expect(typeof row.excerpt).toBe("string");
+      expect(row.excerpt.length).toBeLessThanOrEqual(280);
+    }
+    expect(byId.short.excerpt).toBe("short body");
+    expect(byId.short.hasDetail).toBe(false);
+    expect(byId.long.hasDetail).toBe(true);
+    expect(byId.long.excerpt).toHaveLength(280);
+    expect(byId["with-data"].hasDetail).toBe(true);
+  });
+
   test("normalizes Postgres count strings to numbers", async () => {
     DbUtilsQuerySQL.mockResolvedValueOnce([{ count: "23" }]);
     const count = await NotificationsDataCount(undefined);

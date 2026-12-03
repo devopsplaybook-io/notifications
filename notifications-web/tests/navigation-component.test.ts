@@ -10,14 +10,17 @@ import Navigation from "../components/Navigation.vue";
 
 // Nuxt auto-imports these stores in the app; provide minimal fakes as globals
 // so the component under test resolves them the same way it does at runtime.
-(globalThis as any).AuthenticationStore = () => ({
+const authStore = {
   isAuthenticated: false,
   ensureAuthenticated: vi.fn().mockResolvedValue(false),
-});
-(globalThis as any).NotificationsStore = () => ({
+};
+const notesStore = {
   unreadCount: 0,
   loadUnreadCount: vi.fn(),
-});
+  startUnreadPolling: vi.fn(),
+};
+(globalThis as any).AuthenticationStore = () => authStore;
+(globalThis as any).NotificationsStore = () => notesStore;
 
 function mountNavigation() {
   return mount(Navigation, {
@@ -32,6 +35,18 @@ describe("navigation component", () => {
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.removeAttribute("data-theme");
+    vi.clearAllMocks();
+    authStore.ensureAuthenticated.mockResolvedValue(false);
+  });
+
+  it("starts the shared unread poller once when authenticated", async () => {
+    authStore.ensureAuthenticated.mockResolvedValue(true);
+
+    mountNavigation();
+    await flushPromises();
+
+    expect(notesStore.loadUnreadCount).toHaveBeenCalledTimes(1);
+    expect(notesStore.startUnreadPolling).toHaveBeenCalledTimes(1);
   });
 
   it("mounts without reference errors and applies the saved theme", async () => {

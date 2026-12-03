@@ -146,23 +146,41 @@ export class NotificationsRoutes {
         Math.max(1, parsePagination(req.query.limit, 50)),
       );
       const offset = Math.max(0, parsePagination(req.query.offset, 0));
-      const notifications = await NotificationsDataList(
-        OTelRequestSpan(req),
-        limit,
-        offset,
-        source,
-        read,
-        severity,
-        q,
-      );
+      const [notifications, total] = await Promise.all([
+        NotificationsDataList(
+          OTelRequestSpan(req),
+          limit,
+          offset,
+          source,
+          read,
+          severity,
+          q,
+        ),
+        NotificationsDataCount(
+          OTelRequestSpan(req),
+          source,
+          read,
+          severity,
+          q,
+        ),
+      ]);
+      return res.status(200).send({ notifications, total });
+    });
+
+    // Lightweight unread count for the navigation badge (requires user session
+    // or API token). Registered as a static route so it never falls through to
+    // the /:id handler, and costs one COUNT query instead of List+Count.
+    fastify.get("/unread-count", async (req, res) => {
+      const userSession = await AuthGetUserSession(req);
+      if (!userSession.isAuthenticated && !(await IsApiTokenAuthorized(req))) {
+        return res.status(401).send({ error: "Access Denied" });
+      }
       const total = await NotificationsDataCount(
         OTelRequestSpan(req),
-        source,
-        read,
-        severity,
-        q,
+        "",
+        "unread",
       );
-      return res.status(200).send({ notifications, total });
+      return res.status(200).send({ total });
     });
 
     // List distinct notification sources with per-source unread counts

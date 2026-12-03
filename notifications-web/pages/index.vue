@@ -199,7 +199,7 @@
               <span><i class="bi bi-app-indicator"></i> {{ n.source }}</span>
             </div>
           </header>
-          <section v-if="n.body" class="notification-body">
+          <section v-if="isLoaded(n) && n.body" class="notification-body">
             <div
               :class="[
                 'notification-content',
@@ -218,7 +218,17 @@
               {{ n._expanded ? "Show less" : "Show more" }}
             </button>
           </section>
-          <section v-if="notificationData(n)" class="notification-data">
+          <section v-else-if="n.excerpt" class="notification-body">
+            <p class="notification-excerpt">{{ n.excerpt }}</p>
+            <button
+              v-if="!isLoaded(n) && n.hasDetail"
+              class="expand-btn outline secondary"
+              @click="showDetails(n)"
+            >
+              <i class="bi bi-chevron-down"></i> Show more
+            </button>
+          </section>
+          <section v-if="isLoaded(n) && notificationData(n)" class="notification-data">
             <dl>
               <div
                 v-for="[key, value] in notificationData(n)"
@@ -286,7 +296,6 @@ const pushBusy = ref(false);
 const pushError = ref("");
 const searchDebounceTimer = ref(null);
 const serverInitialized = ref(true);
-let unreadPollTimer = null;
 
 const pushHint = computed(() => {
   if (!pushSupported.value || pushSubscribed.value) {
@@ -337,6 +346,10 @@ function renderMarkdown(notification) {
   return RenderCache.renderMarkdown(notification.id, notification.body);
 }
 
+function isLoaded(notification) {
+  return typeof notification.body === "string";
+}
+
 function notificationData(n) {
   return parseNotificationData(n.data);
 }
@@ -352,6 +365,7 @@ async function handleDeepLink() {
   }
   const notification = await notificationsStore.ensureNotificationVisible(id);
   if (notification) {
+    await notificationsStore.loadNotificationDetail(id);
     highlightId.value = id;
     notification._expanded = true;
     if (!notification.read) {
@@ -400,6 +414,14 @@ function toggleExpand(n) {
   }
 }
 
+async function showDetails(n) {
+  await notificationsStore.loadNotificationDetail(n.id);
+  n._expanded = true;
+  if (!n.read) {
+    notificationsStore.markRead(n.id, true);
+  }
+}
+
 function markAllRead() {
   notificationsStore.markAllRead();
 }
@@ -413,20 +435,6 @@ async function refreshNotifications() {
 
 async function refreshOnWake() {
   if (authenticationStore.isAuthenticated && notificationsStore.loaded) {
-    await refreshNotifications();
-  }
-}
-
-async function onPollTick() {
-  if (
-    !authenticationStore.isAuthenticated ||
-    document.visibilityState !== "visible"
-  ) {
-    return;
-  }
-  const unreadBefore = notificationsStore.unreadCount;
-  await notificationsStore.loadUnreadCount();
-  if (notificationsStore.loaded && notificationsStore.unreadCount !== unreadBefore) {
     await refreshNotifications();
   }
 }
@@ -468,13 +476,11 @@ async function togglePush() {
 }
 
 async function initAuthenticatedView() {
-  if (unreadPollTimer) {
-    clearInterval(unreadPollTimer);
-    unreadPollTimer = null;
-  }
   await refreshNotifications();
   await handleDeepLink();
-  unreadPollTimer = setInterval(onPollTick, 60000);
+  // Reuse the app-wide poller and tell it to keep this list in sync.
+  notificationsStore.setListActive(true);
+  notificationsStore.startUnreadPolling();
   pushSupported.value = await PushService.isSupported();
   pushSubscribed.value = await PushService.isSubscribed();
   pushPermission.value = await PushService.getPermission();
@@ -508,10 +514,8 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener("visibilitychange", onVisibilityChange);
   window.removeEventListener("focus", refreshOnWake);
-  if (unreadPollTimer) {
-    clearInterval(unreadPollTimer);
-    unreadPollTimer = null;
-  }
+  // The shared poller keeps running for the badge; stop refreshing this list.
+  notificationsStore.setListActive(false);
   clearTimeout(searchDebounceTimer.value);
 });
 </script>
@@ -716,6 +720,12 @@ onUnmounted(() => {
 
 .notification-body {
   margin-top: var(--space-sm);
+}
+
+.notification-excerpt {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .notification-content {

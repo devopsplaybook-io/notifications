@@ -3,6 +3,9 @@ import { acceptHMRUpdate, defineStore } from "pinia";
 import Config from "../services/Config";
 import { AuthService } from "../services/AuthService";
 
+// One shared 60 s unread poller for the whole app (Navigation + index page).
+let unreadPollTimer: ReturnType<typeof setInterval> | null = null;
+
 export const NotificationsStore = defineStore("NotificationsStore", {
   state: () => ({
     notifications: [] as any[],
@@ -17,6 +20,7 @@ export const NotificationsStore = defineStore("NotificationsStore", {
     loaded: false,
     unreadCount: 0,
     requestId: 0,
+    listActive: false,
   }),
 
   actions: {
@@ -68,12 +72,44 @@ export const NotificationsStore = defineStore("NotificationsStore", {
       try {
         const headers = await AuthService.getAuthHeader();
         const res = await axios.get(
-          `${(await Config.get()).SERVER_URL}/notifications?limit=1&read=unread`,
+          `${(await Config.get()).SERVER_URL}/notifications/unread-count`,
           headers,
         );
         this.unreadCount = res.data.total;
       } catch (err) {
         console.error("Failed to load unread notification count", err);
+      }
+    },
+
+    setListActive(active: boolean): void {
+      this.listActive = active;
+    },
+
+    // Idempotent: a second start (e.g. Navigation + the index page) reuses the
+    // single existing interval so only one poll loop ever runs.
+    startUnreadPolling(intervalMs = 60000): void {
+      if (typeof window === "undefined" || unreadPollTimer !== null) {
+        return;
+      }
+      unreadPollTimer = setInterval(() => void this.pollUnread(), intervalMs);
+    },
+
+    stopUnreadPolling(): void {
+      if (unreadPollTimer !== null) {
+        clearInterval(unreadPollTimer);
+        unreadPollTimer = null;
+      }
+    },
+
+    async pollUnread(): Promise<void> {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      const before = this.unreadCount;
+      await this.loadUnreadCount();
+      if (this.listActive && this.unreadCount !== before) {
+        // The index page is open: refresh the visible list when the badge moved.
+        await Promise.all([this.loadSources(), this.loadNotifications()]);
       }
     },
 
@@ -103,6 +139,27 @@ export const NotificationsStore = defineStore("NotificationsStore", {
         console.error("Failed to load notification", err);
         return null;
       }
+    },
+
+    /**
+     * Fetch the full record (body/data) for a list item on demand. Returns the
+     * existing item after merging the detail, or the fetched record when the
+     * item is not in the list; null on failure.
+     */
+    async loadNotificationDetail(id: string): Promise<any | null> {
+      const existing = this.notifications.find((item) => item.id === id);
+      if (existing && typeof existing.body === "string") {
+        return existing;
+      }
+      const detail = await this.getNotification(id);
+      if (!detail) {
+        return null;
+      }
+      if (existing) {
+        Object.assign(existing, detail);
+        return existing;
+      }
+      return detail;
     },
 
     async ensureNotificationVisible(id: string): Promise<any | null> {

@@ -11,7 +11,7 @@ Centralized notification service for the DevOpsPlaybook.io ecosystem.
 - Frictionless sign-in: unauthenticated visitors get the login form directly on `/` and return to the notifications after signing in; the browser tab title shows the unread count (e.g. `(3) Notifications`)
 - Push device management: Settings → Devices lists every subscribed browser (origin, user agent, subscribe date) with per-device revoke so a lost browser can be cut off remotely
 - Search and filtering: case-insensitive text search over title/body, severity filter, source filter with per-source unread counts in the source dropdown
-- Notification cards render the `data` payload as key/value details (URLs become links), show relative timestamps and expose an "Open" action for embedded URLs
+- Notification cards show a short body preview from the list; the full `body` (markdown) and `data` payload (key/value details, URLs become links) render on demand via `GET /api/notifications/:id`, with relative timestamps and an "Open" action for embedded URLs
 - Deep links (`/?notification=<id>`) highlight, expand and mark the notification read; push taps land on the exact notification
 - Configurable 90-day notification retention
 - Consolidated Settings page (account, change password, theme, API keys, email rules)
@@ -41,9 +41,10 @@ All API routes are under `/api`. JSON routes accept and return JSON.
 | `GET /api/tokens` | `Bearer <session>` | Returns token names and dates, never token values |
 | `POST /api/tokens` | `Bearer <session>` | `{ "name": string }`; trimmed and capped at 200 characters; the generated token is returned once |
 | `DELETE /api/tokens/:id` | `Bearer <session>` | Revokes an API token; unknown IDs return 404 |
-| `GET /api/notifications` | session or `Bearer <API token>` | `limit` (1-200, default 50), `offset` (non-negative), `source`, `read` (`all`, `read`, `unread`), `severity` (case-insensitive exact match), `q` (case-insensitive substring on title/body, LIKE wildcards escaped); returns `{ "notifications": [], "total": number }` |
+| `GET /api/notifications` | session or `Bearer <API token>` | `limit` (1-200, default 50), `offset` (non-negative), `source`, `read` (`all`, `read`, `unread`), `severity` (case-insensitive exact match), `q` (case-insensitive substring on title/body, LIKE wildcards escaped); returns `{ "notifications": [], "total": number }`. List items are `{ "id", "title", "source", "severity", "createdAt", "read", "excerpt", "hasDetail" }` — they omit `body`/`data` and carry a bounded `excerpt` (first 280 characters) plus a `hasDetail` flag; fetch the full record via `GET /api/notifications/:id` |
+| `GET /api/notifications/unread-count` | session or API token | Returns `{ "total": number }`, the unread count only (one COUNT query; used by the badge poller) |
 | `GET /api/notifications/sources` | session or API token | Returns `{ "sources": string[], "unreadCounts": { [source]: number } }` (unread counts are global, not affected by filters) |
-| `GET /api/notifications/:id` | session or API token | Returns the notification; unknown IDs return 404 |
+| `GET /api/notifications/:id` | session or API token | Returns the full notification including `body` and `data`; unknown IDs return 404 |
 | `POST /api/notifications` | API token | Requires `title`; optional `body`, `source`, `severity`, and object-valued `data`. `data` may also be a JSON-encoded object string. `body` is capped at 256 KB and serialized `data` at 4 KB (both UTF-8); larger payloads return 400. Limited per API token to `NOTIFICATION_INGEST_RATE_LIMIT` requests per minute (default 120); beyond the limit returns 429 with `Retry-After: 60` |
 | `PUT /api/notifications/:id/read` | `Bearer <session>` | `{ "read": boolean }`; unknown IDs return 404 |
 | `PUT /api/notifications/read-all` | `Bearer <session>` | Optional `source`, `read`, `severity` and `q` filters |

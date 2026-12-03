@@ -172,7 +172,7 @@ export function BuildEmailMessage(
 }
 
 const queue: EmailJob[] = [];
-let processing = false;
+let activeWorkers = 0;
 let idleResolvers: Array<() => void> = [];
 
 /**
@@ -212,11 +212,11 @@ export function EmailQueueEnqueue(job: EmailJob): void {
     return;
   }
   queue.push(job);
-  void processQueue();
+  processQueue();
 }
 
 export function EmailQueueWaitForIdle(): Promise<void> {
-  if (!processing && queue.length === 0) {
+  if (activeWorkers === 0 && queue.length === 0) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
@@ -224,38 +224,47 @@ export function EmailQueueWaitForIdle(): Promise<void> {
   });
 }
 
-async function processQueue(): Promise<void> {
-  if (processing) {
-    return;
-  }
-  processing = true;
-  try {
-    const workerCount = Math.min(EmailQueueSettings.concurrency, queue.length);
-    await Promise.all(
-      Array.from({ length: workerCount }, () => deliverNext()),
-    );
-  } finally {
-    processing = false;
-    const resolvers = idleResolvers;
-    idleResolvers = [];
-    resolvers.forEach((resolve) => resolve());
+/**
+ * Spawn workers up to the concurrency limit for as long as jobs are queued.
+ * Called on enqueue and again whenever a worker frees up, so items enqueued
+ * mid-drain are picked up by a free worker instead of waiting for the whole
+ * drain to finish.
+ */
+function processQueue(): void {
+  while (
+    activeWorkers < EmailQueueSettings.concurrency &&
+    queue.length > 0
+  ) {
+    activeWorkers += 1;
+    void deliverNext();
   }
 }
 
 async function deliverNext(): Promise<void> {
-  while (queue.length > 0) {
-    const job = queue.shift();
-    if (!job) {
-      return;
+  try {
+    while (queue.length > 0) {
+      const job = queue.shift();
+      if (!job) {
+        return;
+      }
+      try {
+        await deliverEmail(job);
+      } catch (error) {
+        countEmailFailure();
+        logger.error(
+          `Email queue delivery failed for notification ${job.notification.id} to ${MaskRecipient(job.recipient)}`,
+          toError(error),
+        );
+      }
     }
-    try {
-      await deliverEmail(job);
-    } catch (error) {
-      countEmailFailure();
-      logger.error(
-        `Email queue delivery failed for notification ${job.notification.id} to ${MaskRecipient(job.recipient)}`,
-        toError(error),
-      );
+  } finally {
+    activeWorkers -= 1;
+    if (queue.length > 0) {
+      processQueue();
+    } else if (activeWorkers === 0) {
+      const resolvers = idleResolvers;
+      idleResolvers = [];
+      resolvers.forEach((resolve) => resolve());
     }
   }
 }
