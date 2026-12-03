@@ -26,6 +26,20 @@ describe("bounded rate limiter", () => {
     expect(limiter.size).toBeLessThanOrEqual(100);
   });
 
+  test("evicts the least recently used bucket, keeping recently touched keys", () => {
+    const limiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 2 });
+    const t0 = 1_000;
+    expect(limiter.tryConsume("a", 2, t0)).toBe(true);
+    expect(limiter.tryConsume("b", 2, t0)).toBe(true);
+    // Touch "a" so it becomes the most recently seen (order: b, a).
+    expect(limiter.tryConsume("a", 2, t0 + 1)).toBe(true);
+    // Adding a third key evicts "b" (the oldest), not "a".
+    expect(limiter.tryConsume("c", 2, t0 + 2)).toBe(true);
+    expect(limiter.size).toBe(2);
+    // "a" survived with its counter intact and is now at its limit.
+    expect(limiter.tryConsume("a", 2, t0 + 3)).toBe(false);
+  });
+
   test("rejects once a key reaches its limit and recovers after the window", () => {
     const limiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10 });
     expect(limiter.tryConsume("key", 2, 1_000)).toBe(true);

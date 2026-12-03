@@ -54,6 +54,8 @@ export function BuildPushPayload(notification: Notification): string {
 const queue: Notification[] = [];
 let processing = false;
 let idleResolvers: Array<() => void> = [];
+// Subscriptions fetched once per drain and reused for every notification in it.
+let batchSubscriptions: any[] | undefined;
 
 export function PushQueueEnqueue(notification: Notification): void {
   if (queue.length >= PushQueueSettings.maxQueueSize) {
@@ -96,6 +98,7 @@ async function processQueue(): Promise<void> {
     }
   } finally {
     processing = false;
+    batchSubscriptions = undefined;
     const resolvers = idleResolvers;
     idleResolvers = [];
     resolvers.forEach((resolve) => resolve());
@@ -105,10 +108,14 @@ async function processQueue(): Promise<void> {
 async function deliverNotification(notification: Notification): Promise<void> {
   const span = OTelTracer().startSpan("PushQueueDeliver");
   try {
-    const subscriptions = await DbUtilsQuerySQL(
-      span,
-      "SELECT * FROM push_subscriptions",
-    );
+    // Fetch the subscription set once per drain instead of once per notification.
+    if (batchSubscriptions === undefined) {
+      batchSubscriptions = await DbUtilsQuerySQL(
+        span,
+        "SELECT * FROM push_subscriptions",
+      );
+    }
+    const subscriptions = batchSubscriptions;
     if (subscriptions.length === 0) {
       return;
     }

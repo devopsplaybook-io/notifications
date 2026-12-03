@@ -39,7 +39,7 @@ const authenticationStore = {
   ensureAuthenticated: vi.fn().mockResolvedValue(false),
 };
 const notificationsStore = {
-  notifications: [],
+  notifications: [] as any[],
   total: 0,
   unreadCount: 0,
   loading: false,
@@ -62,6 +62,10 @@ const notificationsStore = {
   setSeverityFilter: vi.fn(),
   setSearchQuery: vi.fn(),
   ensureNotificationVisible: vi.fn(),
+  startUnreadPolling: vi.fn(),
+  setListActive: vi.fn(),
+  pollUnread: vi.fn(),
+  loadNotificationDetail: vi.fn().mockResolvedValue(null),
 };
 
 (globalThis as any).ref = ref;
@@ -146,5 +150,42 @@ describe("index login gate", () => {
 
     expect(toggleButton(wrapper)).toBeUndefined();
     expect(wrapper.find(".login-form-stub").exists()).toBe(true);
+  });
+});
+
+describe("index notification cards", () => {
+  it("shows a preview with Show more that loads the full detail", async () => {
+    authenticationStore.isAuthenticated = true;
+    authenticationStore.ensureAuthenticated.mockResolvedValue(true);
+    notificationsStore.notifications = [
+      {
+        id: "n1",
+        title: "Preview",
+        read: true,
+        severity: "info",
+        source: "ci",
+        createdAt: "",
+        excerpt: "first 280 chars…",
+        hasDetail: true,
+      },
+    ];
+    notificationsStore.total = 1;
+    notificationsStore.loaded = true;
+
+    const wrapper = mount(IndexPage, mountOptions);
+    await flushPromises();
+
+    expect(wrapper.find(".notification-excerpt").text()).toBe(
+      "first 280 chars…",
+    );
+    const showMore = wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Show more"));
+    expect(showMore).toBeDefined();
+
+    await showMore!.trigger("click");
+    await flushPromises();
+
+    expect(notificationsStore.loadNotificationDetail).toHaveBeenCalledWith("n1");
   });
 });

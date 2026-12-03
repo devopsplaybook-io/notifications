@@ -270,7 +270,10 @@ describe("email queue", () => {
         ),
     );
     EmailQueueSettings.maxQueueSize = 2;
-    for (let i = 0; i < 4; i += 1) {
+    // Concurrency workers start in flight immediately; the queue then holds
+    // maxQueueSize more and the last enqueue overflows and is dropped.
+    const total = EmailQueueSettings.concurrency + EmailQueueSettings.maxQueueSize + 1;
+    for (let i = 0; i < total; i += 1) {
       EmailQueueEnqueue({
         notification: notification({ id: `notification-${i}` }),
         recipient: "user@example.com",
@@ -283,10 +286,57 @@ describe("email queue", () => {
     }
     await EmailQueueWaitForIdle();
 
-    // The queue holds 2 jobs while the first is in flight, so 3 jobs are
-    // delivered and the 4th is dropped and counted.
-    expect(resolvedSends).toBe(3);
+    expect(resolvedSends).toBe(
+      EmailQueueSettings.concurrency + EmailQueueSettings.maxQueueSize,
+    );
     expect(mockEmailCounterAdd).toHaveBeenCalledWith(1);
+  });
+
+  test("spawns workers for jobs enqueued while a send is in flight", async () => {
+    EmailQueueSetTransport({ sendMail: mockSendMail }, "noreply@example.com", "");
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const resolvers = [];
+    mockSendMail.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          resolvers.push(() => {
+            inFlight -= 1;
+            resolve();
+          });
+        }),
+    );
+
+    // One send starts and stays in flight.
+    EmailQueueEnqueue({
+      notification: notification({ id: "first" }),
+      recipient: "user@example.com",
+    });
+    expect(inFlight).toBe(1);
+
+    // Two more arrive mid-drain: free workers must pick each one up.
+    EmailQueueEnqueue({
+      notification: notification({ id: "second" }),
+      recipient: "user@example.com",
+    });
+    EmailQueueEnqueue({
+      notification: notification({ id: "third" }),
+      recipient: "user@example.com",
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(maxInFlight).toBe(3);
+
+    while (resolvers.length > 0) {
+      const batch = resolvers.splice(0);
+      batch.forEach((resolve) => resolve());
+      await new Promise((r) => setImmediate(r));
+    }
+    await EmailQueueWaitForIdle();
+
+    expect(mockSendMail).toHaveBeenCalledTimes(3);
+    expect(maxInFlight).toBeLessThanOrEqual(EmailQueueSettings.concurrency);
   });
 
   test("delivers every queued job across the concurrency workers", async () => {
