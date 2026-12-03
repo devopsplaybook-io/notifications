@@ -1,8 +1,11 @@
 {
   "name": "notifications",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "description": "Centralized notification service with API, user login, and PWA push notifications",
   "main": "ecosystem.config.js",
+  "engines": {
+    "node": ">=26.0.0"
+  },
   "scripts": {
     "dev": "./docs/dev/run-dev-env.sh",
     "dependencies": "./docs/dev/run-dev-dependencies-rebuild.sh"

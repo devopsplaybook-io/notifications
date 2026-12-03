@@ -7,6 +7,7 @@ Centralized notification service for the DevOpsPlaybook.io ecosystem.
 - Fastify API for notification producers and consumers
 - Single-tenant web UI with shared read state and push notifications
 - API tokens for integrations and JWT sessions for the web UI
+- Cross-device sign-in with a code: an unauthenticated device shows an 8-character code that an already signed-in browser previews and approves, so the new device gets a session without typing the password there (opt-in, see [Login with code](#login-with-code))
 - Live feed: the unread badge polls every 60 s and the list refreshes automatically on tab focus/visibility change
 - Frictionless sign-in: unauthenticated visitors get the login form directly on `/` and return to the notifications after signing in; the browser tab title shows the unread count (e.g. `(3) Notifications`)
 - Push device management: Settings → Devices lists every subscribed browser (origin, user agent, subscribe date) with per-device revoke so a lost browser can be cut off remotely
@@ -41,6 +42,12 @@ All API routes are under `/api`. JSON routes accept and return JSON.
 | `GET /api/tokens` | `Bearer <session>` | Returns token names and dates, never token values |
 | `POST /api/tokens` | `Bearer <session>` | `{ "name": string }`; trimmed and capped at 200 characters; the generated token is returned once |
 | `DELETE /api/tokens/:id` | `Bearer <session>` | Revokes an API token; unknown IDs return 404 |
+| `GET /api/users/login-codes/capabilities` | none | `{ enabled, available, codeLength, rotationSeconds, graceSeconds, ttlSeconds, pollIntervalMs, approveRequiresPassword, serverTime }`; `available` is false when the feature is disabled or the store is unreachable (never 5xx) |
+| `POST /api/users/login-codes/` | none | `{ requestToken, code, codeExpiresAt, expiresAt, serverTime }` (201, note the trailing slash); `503 LOGIN_CODE_UNAVAILABLE` when disabled, `429 RATE_LIMITED` at the global pending cap or the per-IP create limit |
+| `POST /api/users/login-codes/poll` | request token in body | `{ requestToken, refreshCode? }` → `status` `pending` (with a freshly rotated `code` only when this poll rotated it), `approved` (`token` + `user`), `expired`, `failed` or `cancelled`; `400 INVALID_CODE`, `409 ALREADY_USED` once consumed |
+| `POST /api/users/login-codes/preview` | `Bearer <session>` | `{ code }` → `{ deviceLabel, userAgent, createdAt, expiresAt, userName, serverTime }`; API tokens are rejected (403) |
+| `POST /api/users/login-codes/approve` | `Bearer <session>` | `{ code, password? }` → `{ approved: true, expiresAt, serverTime }`; `password` is required only when `LOGIN_CODE_APPROVE_REQUIRE_PASSWORD=true` (`400 PASSWORD_REQUIRED`); API tokens are rejected (403) |
+| `POST /api/users/login-codes/cancel` | request token in body | `{ requestToken }` → `{ status: "cancelled", serverTime }` (idempotent); `409 ALREADY_USED` once approved or consumed |
 | `GET /api/notifications` | session or `Bearer <API token>` | `limit` (1-200, default 50), `offset` (non-negative), `source`, `read` (`all`, `read`, `unread`), `severity` (case-insensitive exact match), `q` (case-insensitive substring on title/body, LIKE wildcards escaped); returns `{ "notifications": [], "total": number }`. List items are `{ "id", "title", "source", "severity", "createdAt", "read", "excerpt", "hasDetail" }` — they omit `body`/`data` and carry a bounded `excerpt` (first 280 characters) plus a `hasDetail` flag; fetch the full record via `GET /api/notifications/:id` |
 | `GET /api/notifications/unread-count` | session or API token | Returns `{ "total": number }`, the unread count only (one COUNT query; used by the badge poller) |
 | `GET /api/notifications/sources` | session or API token | Returns `{ "sources": string[], "unreadCounts": { [source]: number } }` (unread counts are global, not affected by filters) |
@@ -62,6 +69,10 @@ All API routes are under `/api`. JSON routes accept and return JSON.
 | `GET /api/emails/deliveries` | `Bearer <session>` | Returns `{ "deliveries": [] }`; the most recent 50 per-recipient delivery outcomes `{ "id", "recipient", "notificationId", "notificationTitle", "source", "severity", "status" ("sent"/"failed"), "attempts", "error", "createdAt" }`, pruned with the notification retention |
 | `GET /api/emails/status` | `Bearer <session>` | Returns `{ "smtpConfigured": boolean }` |
 | `POST /api/emails/test` | `Bearer <session>` | `{ "recipient": string }`; sends a test email, 502 on SMTP failure or timeout; limited to 5 requests per minute per user session (429 beyond) |
+
+The login-code routes are mounted only while `LOGIN_CODE_ENABLED=true` (see [Login with code](#login-with-code)); when the flag is off they are not registered and answer 404.
+
+Read routes (`GET /api/notifications`, `/unread-count`, `/sources` and `/:id`) accept either a user session or an API token; `POST /api/notifications` requires an API token; every mutating route (delete, read-state, account/user, push, email-rule management and login-code preview/approve) requires an interactive user session. API tokens are therefore read/ingest-scoped and cannot approve a login.
 
 Missing or malformed API credentials are rejected with 401 (403 is only returned for policy denials such as closed registration or a wrong old password on a password change). Invalid notification fields and push subscriptions return 400; internal 5xx details are not returned to clients.
 
@@ -86,6 +97,51 @@ The SMTP configuration comes from environment variables and is never stored in t
 | `APP_PUBLIC_URL` | `https://notifications.didierhoarau.cloud` | Link included in the email body |
 
 Rules, the SMTP status, the recent delivery log (sent/failed outcomes with attempts and errors, answering "why didn't I get an email?") and a "send test email" action are managed in the web UI under Settings → Email. Test-email sends are recorded in the same log.
+
+## Login with code
+
+Cross-device sign-in (an RFC 8628-style device flow) lets a device without credentials start a login and finish it on a device where the user is already signed in. The unauthenticated device requests a short-lived code, displays it and polls; the signed-in browser previews the request (device label, user agent and time), approves it, and the first device redeems the approval for a normal JWT session of the approving account. The feature is disabled by default; this deployment enables it with `LOGIN_CODE_ENABLED=true` and mounts the routes at `/api/users/login-codes` (see the [API](#api) table). No dedicated migration is needed: the `users_login_codes` table ships with the common-utils migrations.
+
+### Flow
+
+1. The new device calls `POST /api/users/login-codes/` and shows the returned 8-character `code`, polling `POST /api/users/login-codes/poll` every `pollIntervalMs`.
+2. On the signed-in browser the user enters the code, calls `POST /api/users/login-codes/preview` to see the requesting device, then `POST /api/users/login-codes/approve` (optionally with the account password when step-up is enabled).
+3. The next poll returns `status: "approved"` with a `token` and `user`, and the device stores the token like any other login. The requesting device can instead cancel with `POST /api/users/login-codes/cancel`.
+
+### Threat model
+
+- **Code brute force** — 8 characters over the 20-symbol alphabet `BCDFGHJKLMNPQRSTVWXZ` (~34.6 bits), 5 wrong-code attempts per request, per-IP preview/approve limits, 30 s rotation and a 5-minute TTL bound guessing.
+- **Secrets** — the code is HMAC-SHA256 hashed with `JWT_KEY` and never stored or logged in clear; the 256-bit request token is stored only as its SHA-256. The `[LoginCodes]` audit log carries only the request id, actor, device label and reason, never a code or token.
+- **Replay and takeover** — only the current code and the previous one during its grace window are valid; approval is a compare-and-set (first approval wins) and redemption is single-use (`approved → consumed`, `409` after). Expired, failed and cancelled are terminal. A leaked code alone cannot mint a session: a live approving session is required, and the approver is re-read at redemption so a deleted user fails closed.
+- **Consent** — the approver sees the requesting device and time before consenting; the device label is a heuristic (a user agent can be spoofed) and is never proof of identity. API tokens cannot approve a login (403).
+- **Flooding** — per-IP create limit, a global pending cap of 100, a per-request-token poll limit and bounded lazy cleanup; only HMAC/SHA-256 run on the hot path (bcrypt only for the optional password step-up).
+
+### Approver gate
+
+There is no separate approver allowlist variable: any caller with a valid interactive JWT session may preview and approve a request, and in this single-tenant deployment that is the single account. API tokens are explicitly refused (403), so an automation credential cannot approve a human sign-in.
+
+### Configuration
+
+All login-code settings are read through the common-utils config loader; invalid values fall back to the defaults and numeric values are clamped.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LOGIN_CODE_ENABLED` | `false` (this deployment: `true`) | Mount the routes; enabling or disabling requires a restart |
+| `LOGIN_CODE_TTL_SECONDS` | `300` | Request lifetime (clamped 30–3600 s) |
+| `LOGIN_CODE_ROTATION_SECONDS` | `30` | Code rotation interval (clamped 5–300 s; 5 s minimum) |
+| `LOGIN_CODE_GRACE_SECONDS` | `60` | Grace period during which the rotated-out code stays valid (clamped 0–600 s) |
+| `LOGIN_CODE_POLL_INTERVAL_MS` | `2000` | Client poll hint (clamped 250–60000 ms) |
+| `LOGIN_CODE_MAX_ATTEMPTS` | `5` | Wrong-code attempts per request (clamped 1–100) |
+| `LOGIN_CODE_MAX_PENDING` | `100` | Global pending-request cap (clamped 1–1000000) |
+| `LOGIN_CODE_RATE_LIMIT_CREATE_MAX` | `10` | Per-IP creates per window; `0` disables |
+| `LOGIN_CODE_RATE_LIMIT_POLL_MAX` | `120` | Per-request-token polls per window; `0` disables |
+| `LOGIN_CODE_RATE_LIMIT_APPROVE_MAX` | `10` | Per-IP preview/approve/cancel per window; `0` disables |
+| `LOGIN_CODE_APPROVE_REQUIRE_PASSWORD` | `false` | Require the account password on approval (step-up) |
+| `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `60` | Rate-limit window shared with the auth routes |
+
+### Disabling
+
+Set `LOGIN_CODE_ENABLED=false` (or remove it from the deployment) and restart: the routes are mounted at boot, so turning the feature off unregisters the endpoints (they answer 404) and the `users_login_codes` table stays inert. Because the flag is evaluated once at startup, changing it always requires a restart.
 
 ## Single-tenant setup and security
 
@@ -113,11 +169,24 @@ The single source of truth for the validity, absolute cap and renewal mechanism 
 
 Sessions are bound to a per-user `tokenVersion`: changing the password or calling `/api/users/logout` revokes all of the user's sessions (tokens issued before this migration carry no version claim and count as version 0, so existing sessions stay valid until revoked). Security response headers are applied by the API, including a Content-Security-Policy that allows only same-origin resources plus the inline scripts and styles required by the static Nuxt build.
 
+The Content-Security-Policy `img-src 'self' data:` blocks remote images inside rendered notification markdown in the web UI: only same-origin and `data:` images render, and third-party image URLs are refused. This is intentional defence-in-depth so a notification body cannot make the browser issue requests to an attacker-controlled host. Emails delivered over SMTP are rendered by the recipient's mail client and are not subject to this CSP (there is no in-app email preview).
+
 Static assets are served with cache headers by the API itself: hashed Nuxt build output under `/_nuxt/` is served `public, max-age=31536000, immutable` (except `_nuxt/builds/latest.json`, which Nuxt fetches to detect new builds and is served `no-cache`); `index.html`, `manifest.json`, the service worker and every other static file are served `no-cache`; API JSON responses are unchanged. A reverse proxy in front of the service must preserve — not override — these `Cache-Control` values, otherwise hashed assets lose their long-lived caching or stale HTML builds are kept by browsers.
 
 The runtime container runs as the non-root `node` user (uid 1000). Writable paths (`/data` for SQLite and backups, the web manifest rewritten from `APPLICATION_TITLE`) must be owned by uid 1000; when the volume was created by an older root-running image, run a one-off `chown -R 1000:1000 /data` (e.g. `kubectl exec`) before deploying this version, and after a PVC restore.
 
 API token values are stored as SHA-256 hashes. The version 0.8.0 migration tags existing plaintext values before startup converts them to hashes. Existing integrations keep using their original token values; clients do not need to rotate during this migration. Newly created tokens are displayed only once. Back up the database before upgrading. An old application image cannot authenticate against the migrated token hashes, so rollback requires restoring the pre-upgrade database or rotating/reissuing integrations' tokens.
+
+## Configuration reload
+
+The watched config file is re-read when it changes, but only `NOTIFICATION_RETENTION_DAYS` is re-applied live; an invalid value is ignored and the previous known-good retention is kept. Everything a subsystem captures at startup keeps its boot value until the process restarts:
+
+- **Email / SMTP** — the transport and envelope are built once in `EmailInit` from `SMTP_*`, `SMTP_FROM` and `APP_PUBLIC_URL`.
+- **Web Push / VAPID** — `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are registered with the push library in `PushInit`.
+- **Proxy trust** — `TRUSTED_PROXIES` fixes Fastify's `trustProxy` at boot.
+- **Login codes** — the `LOGIN_CODE_*` feature and its configuration are read when the routes are mounted at boot.
+
+Changing any of these (or `JWT_KEY`) therefore means updating the configuration and restarting the pod; changes to environment variables of a running process always require a restart. Rotating `JWT_KEY` also invalidates all existing sessions and any outstanding login codes.
 
 ## Retention and SQLite operations
 

@@ -1,7 +1,10 @@
 {
   "name": "notifications-web",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "private": true,
+  "engines": {
+    "node": ">=26.0.0"
+  },
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev",

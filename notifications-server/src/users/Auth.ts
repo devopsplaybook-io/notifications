@@ -54,6 +54,7 @@ export async function AuthGenerateJWT(
       tokenVersion: user.tokenVersion ?? 0,
     },
     config.JWT_KEY,
+    { algorithm: "HS256" },
   );
 }
 
@@ -127,7 +128,9 @@ export function AuthGetSessionStartedAt(req: any): number | undefined {
     return undefined;
   }
   try {
-    const info = jwt.verify(parts[1], config.JWT_KEY) as jwt.JwtPayload;
+    const info = jwt.verify(parts[1], config.JWT_KEY, {
+      algorithms: ["HS256"],
+    }) as jwt.JwtPayload;
     return AuthGetSessionStart(info);
   } catch {
     return undefined;
@@ -176,7 +179,9 @@ export async function AuthRenewSession(req: any, res: any): Promise<void> {
     if (parts.length !== 2 || parts[0] !== "Bearer") {
       return;
     }
-    const info = jwt.verify(parts[1], config.JWT_KEY) as jwt.JwtPayload;
+    const info = jwt.verify(parts[1], config.JWT_KEY, {
+      algorithms: ["HS256"],
+    }) as jwt.JwtPayload;
     const issuedAt = info.iat ?? 0;
     if (
       Math.floor(Date.now() / 1000) - issuedAt <
@@ -216,7 +221,9 @@ export async function AuthGetUserSession(req: any): Promise<UserSession> {
         );
         return userSession;
       }
-      const info = jwt.verify(parts[1], config.JWT_KEY) as jwt.JwtPayload;
+      const info = jwt.verify(parts[1], config.JWT_KEY, {
+        algorithms: ["HS256"],
+      }) as jwt.JwtPayload;
       if (!(await AuthGetSessionUser(info))) {
         logger.warn(`Revoked or unknown session for user: ${info.userName}`);
         return userSession;

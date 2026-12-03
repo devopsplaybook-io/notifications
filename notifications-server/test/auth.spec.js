@@ -29,6 +29,7 @@ jest.mock("../dist/OTelContext", () => ({
 const {
   AUTH_RENEWAL_THRESHOLD_SECONDS,
   AuthGenerateJWT,
+  AuthGetSessionStartedAt,
   AuthGetUserSession,
   AuthGetValidityDuration,
   AuthInit,
@@ -112,6 +113,25 @@ describe("authentication hardening", () => {
       headers: { authorization: "Bearer aaa.bbb.ccc" },
     });
     expect(session).toEqual({ isAuthenticated: true, userId: "user-1" });
+    expect(verify.mock.lastCall).toEqual([
+      "aaa.bbb.ccc",
+      "strong-signing-key-123456789012345",
+      { algorithms: ["HS256"] },
+    ]);
+  });
+
+  test("pins the JWT algorithm when reading a session start", async () => {
+    await AuthInit(undefined, { JWT_KEY: "strong-signing-key-123456789012345" });
+    verify.mockReturnValueOnce({ sessionStartedAt: 1234 });
+    const startedAt = AuthGetSessionStartedAt({
+      headers: { authorization: "Bearer aaa.bbb.ccc" },
+    });
+    expect(startedAt).toBe(1234);
+    expect(verify.mock.lastCall).toEqual([
+      "aaa.bbb.ccc",
+      "strong-signing-key-123456789012345",
+      { algorithms: ["HS256"] },
+    ]);
   });
 
   test("rejects sessions revoked by a password change or logout", async () => {
@@ -185,6 +205,11 @@ describe("authentication hardening", () => {
       "X-Renewed-Token",
       "renewed-token",
     );
+    expect(verify.mock.lastCall).toEqual([
+      "aaa.bbb.ccc",
+      "strong-signing-key-123456789012345",
+      { algorithms: ["HS256"] },
+    ]);
 
     authOtel.mockAuthWarn.mockClear();
     verify.mockReturnValueOnce({
@@ -243,6 +268,7 @@ describe("session policy", () => {
     expect(payload.sessionStartedAt).toBe(sessionStartedAt);
     expect(payload.exp).toBe(sessionStartedAt + 7776000);
     expect(payload.exp).toBeLessThan(now + 2592000);
+    expect(sign.mock.calls[0][2]).toEqual({ algorithm: "HS256" });
   });
 
   test("rejects sessions past the absolute session lifetime", async () => {
