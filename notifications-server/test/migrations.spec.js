@@ -423,6 +423,7 @@ describe("database migrations", () => {
         .map((row) => row.name);
       expect(indexes).toContain("users_login_codes_code_hash");
       expect(indexes).toContain("users_login_codes_status_expires");
+      expect(indexes).toContain("users_login_codes_previous_code_hash");
 
       const insert = database.prepare(
         'INSERT INTO users_login_codes (id, "requestTokenHash", "codeHash", "codeExpiresAt", status, "createdAt", "updatedAt", "expiresAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?)',

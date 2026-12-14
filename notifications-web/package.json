@@ -1,6 +1,6 @@
 {
   "name": "notifications-web",
-  "version": "0.35.0",
+  "version": "0.35.1",
   "private": true,
   "engines": {
     "node": ">=26.0.0"
@@ -16,27 +16,27 @@
     "test": "npm run typecheck && vitest run --coverage"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "@vitejs/plugin-vue": "^6.0.11",
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vitest/coverage-v8": "^5.1.2",
     "@vue/test-utils": "^2.6.0",
     "happy-dom": "^21.0.4",
     "nuxt": "^4.7.1",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.98.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.1"
   },
   "dependencies": {
-    "@devopsplaybook.io/common-web": "^0.16.3",
+    "@devopsplaybook.io/common-web": "^0.19.2",
     "@picocss/pico": "^2.1.1",
     "@pinia/nuxt": "^1.0.3",
     "@vueuse/core": "^15.1.0",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "bootstrap-icons": "^1.13.2",
-    "dompurify": "^3.5.0",
+    "dompurify": "^3.5.1",
     "jwt-decode": "^4.0.0",
-    "marked": "^18.4.0",
+    "marked": "^18.4.1",
     "pinia": "^4.1.0"
   }
 }
