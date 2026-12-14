@@ -1,6 +1,6 @@
 {
   "name": "notifications-server",
-  "version": "0.35.0",
+  "version": "0.35.1",
   "author": "",
   "license": "MIT",
   "engines": {
@@ -15,19 +15,19 @@
     "dev": "tsx watch ./src/App.ts"
   },
   "dependencies": {
-    "@devopsplaybook.io/common-utils": "^2.13.2",
-    "@devopsplaybook.io/otel-utils": "^1.14.5",
-    "@devopsplaybook.io/otel-utils-fastify": "^1.11.4",
+    "@devopsplaybook.io/common-utils": "^2.18.1",
+    "@devopsplaybook.io/otel-utils": "^1.17.2",
+    "@devopsplaybook.io/otel-utils-fastify": "^1.14.2",
     "@fastify/cors": "^11.4.3",
     "@fastify/static": "^11.0.0",
-    "@opentelemetry/sdk-trace": "^3.1.1",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.2.0",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "fs-extra": "^11.4.1",
     "jsonwebtoken": "^9.0.3",
-    "marked": "^18.4.0",
-    "nodemailer": "^10.6.2",
+    "marked": "^18.4.1",
+    "nodemailer": "^10.6.7",
     "pino-pretty": "^13.2.0",
     "sanitize-html": "^2.18.2",
     "uuid": "^14.0.3",
@@ -40,14 +40,14 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/fs-extra": "^11.0.4",
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "@types/sanitize-html": "^2.16.2",
     "@types/web-push": "^3.6.4",
     "jest": "^30.5.2",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.98.0",
     "pg-mem": "^3.0.14",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   }
 }
