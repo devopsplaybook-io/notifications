@@ -2,6 +2,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const {
+  clearConfigEnvironment,
+} = require("@devopsplaybook.io/common-utils/test-environment");
 
 const entrypoint = path.resolve(__dirname, "../../entrypoint.sh");
 
@@ -33,6 +36,7 @@ function prepare(directory, initialName) {
 
 function runEntryScript(directory, title) {
   const childEnv = { ...process.env };
+  clearConfigEnvironment(childEnv);
   delete childEnv.APPLICATION_TITLE;
   if (title !== undefined) {
     childEnv.APPLICATION_TITLE = title;
