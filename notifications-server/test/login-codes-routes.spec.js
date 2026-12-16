@@ -127,7 +127,11 @@ describe("login-code routes wiring", () => {
     expect(available.statusCode).toBe(200);
     expect(JSON.parse(available.body)).toMatchObject({ enabled: true, available: true });
 
-    store.available.mockResolvedValue(false);
+    await app.close();
+    const unavailableStore = createStore({ available: false });
+    app = await registerApp(
+      LoginCodesBuildRoutesOptions(configFor(), unavailableStore),
+    );
     const unavailable = await app.inject({
       method: "GET",
       url: `${PREFIX}/capabilities`,

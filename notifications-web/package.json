@@ -1,6 +1,6 @@
 {
   "name": "notifications-web",
-  "version": "0.35.1",
+  "version": "0.36.0",
   "private": true,
   "engines": {
     "node": ">=26.0.0"
@@ -25,7 +25,8 @@
     "oxlint": "^1.98.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.1"
+    "vue-tsc": "^3.4.1",
+    "@devopsplaybook.io/common-utils": "^2.24.0"
   },
   "dependencies": {
     "@devopsplaybook.io/common-web": "^0.19.2",

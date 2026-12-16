@@ -14,6 +14,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: ["tests/setup.ts"],
     server: { deps: { inline: ["@devopsplaybook.io/common-web"] } },
     coverage: {
       reporter: ["text", "json", "lcov"],
